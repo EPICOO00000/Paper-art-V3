@@ -125,6 +125,7 @@ const maskC = mk(), paperClipC = mk(), colorC = mk(), linesC = mk(),
 let paperImg = null, maskImg = null, shapePoints = null, draftPoints = [];
 let tool = "shape", strokes = [];
 let drawingPen = null, painting = false, lastPaint = null, dragIdx = -1;
+let finishingPen = false;
 let guideLoaded = false;
 let hasShadow = false;
 
@@ -322,6 +323,9 @@ function pencilDot(g, p, seed){
   }
   g.restore();
 }
+// Fallback renderer for brush strokes (used if the engine fails to load,
+// or for single-dot strokes). Finished strokes normally go through the
+// latest pastel renderer in js/engine.js and are cached as images.
 function drawBrushStroke(g, s){
   const pts = s.pts;
   if (!pts.length) return;
@@ -492,22 +496,34 @@ async function finishPenStroke(done){
   // and cache it as a bbox image, so redraws stay fast. The live segment
   // preview is replaced by this final pass.
   finishingPen = true;
-  status("Laying pastel grain…");
-  await new Promise(resolve => setTimeout(resolve, 0));
   let pushed = false;
-  if (done.pts.length > 1 && window.SnailEngine && window.SnailEngine.renderBrushStroke){
-    try {
-      const r = window.SnailEngine.renderBrushStroke(done.pts, done.seed, 1);
-      if (r && r.canvas && r.canvas.width > 1){
-        strokes.push({ kind: "img", img: r.canvas, dx: r.x0, dy: r.y0 });
-        pushed = true;
-      }
-    } catch (e) { /* fall through to the segment-rendered fallback */ }
+  try {
+    status("Laying pastel grain…");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    if (done.pts.length > 1 && window.SnailEngine && window.SnailEngine.renderBrushStroke){
+      try {
+        const r = window.SnailEngine.renderBrushStroke(done.pts, done.seed, 1);
+        if (r && r.canvas && r.canvas.width > 1){
+          strokes.push({ kind: "img", img: r.canvas, dx: r.x0, dy: r.y0 });
+          pushed = true;
+        }
+      } catch (e) { /* fall through to the segment-rendered fallback */ }
+    }
+    if (!pushed) strokes.push({ kind: "brush", pts: done.pts, seed: done.seed });
+    redrawLines(); redraw();
+    status("Stroke laid with the latest pastel renderer (undoable).");
+  } catch (e) {
+    // Never leave the pen locked off if finishing a stroke fails.
+    if (!pushed){
+      try {
+        strokes.push({ kind: "brush", pts: done.pts, seed: done.seed });
+        redrawLines(); redraw();
+      } catch (ignored) {}
+    }
+    status("Stroke kept with the fallback pen renderer (" + e.message + ").");
+  } finally {
+    finishingPen = false;
   }
-  if (!pushed) strokes.push({ kind: "brush", pts: done.pts, seed: done.seed });
-  finishingPen = false;
-  redrawLines(); redraw();
-  status("Stroke laid with the latest pastel renderer (undoable).");
 }
 function endPointer(){
   if (dragIdx >= 0){
