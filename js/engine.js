@@ -719,8 +719,6 @@
     createPaper,
     renderStroke,
     createSnailMask,
-    getSnailPaths,
-    // Exported for small local tests and for future template editors.
-    _internals: { smoothPath, valueNoiseField, rngFor }
+    getSnailPaths
   };
 })();
