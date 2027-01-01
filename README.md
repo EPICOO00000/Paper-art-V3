@@ -32,6 +32,10 @@ For a local preview, serve this directory with any static file server.
   Width reacts to speed (and stylus pressure), ends taper, grain is seeded.
   The pen never follows the shape outline automatically. "Add snail guide
   lines" inserts the template snail drawing as ordinary pen strokes.
+  Finished strokes and guide lines are rendered with the latest pastel/
+  crayon line generator (continuous grain body with no blank holes,
+  direction-aware width, pastel melt and powder-tooth post-pass), ported
+  into `js/engine.js` from the final Python `linegen.py`.
 - **Colour brush** — paints a transparent colour mask clipped to the shape
   as one continuous stroke. Painting over the same spot again *replaces*
   the colour at the chosen opacity instead of stacking it darker.
