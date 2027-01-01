@@ -16,6 +16,8 @@
   .bar .group { display:flex; flex-wrap:wrap; gap:6px; align-items:center;
          padding-right:12px; margin-right:4px; border-right:1px solid #3a4152; }
   .bar .group:last-child { border-right:none; }
+  .glabel { font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase;
+            color:#ffb27a; width:100%; }
   .bar label { font-size:12px; color:#aeb6c8; display:flex; align-items:center; gap:5px; }
   button { background:#39415a; color:#eef1f8; border:1px solid #4a5470; border-radius:8px;
            padding:7px 11px; font-size:13px; cursor:pointer; }
@@ -50,21 +52,23 @@
 
 <div class="bar">
   <div class="group">
+    <span class="glabel">Shape cut-out</span>
     <button data-tool="shape" class="active">⬢ Shape points</button>
     <button data-tool="drawshape">✎ Draw shape</button>
     <button id="closeShapeBtn">Close shape</button>
-    <button id="presetBtn">Load snail preset</button>
+    <button id="presetBtn">Snail shape</button>
     <button id="clearShapeBtn" class="danger">Clear shape</button>
   </div>
   <div class="group">
-    <button data-tool="line">✏️ Draw line</button>
-    <label>width <input id="lineWidth" type="range" min="3" max="40" value="15">
+    <span class="glabel">Pen</span>
+    <button data-tool="pen">🖊️ Pen brush</button>
+    <label>pen size <input id="lineWidth" type="range" min="3" max="40" value="15">
       <span class="val" id="lwVal">15</span></label>
-    <label>line seed <input id="lineSeed" type="number" value="10107"></label>
+    <label>pen seed <input id="lineSeed" type="number" value="10107"></label>
     <button id="diceLine">🎲</button>
-    <button id="undoLineBtn">↩ Undo line</button>
-    <button id="clearLinesBtn" class="danger">Clear lines</button>
-    <button id="clearOutlineBtn">Clear outline</button>
+    <button id="undoLineBtn">↩ Undo stroke</button>
+    <button id="clearLinesBtn" class="danger">Clear pen strokes</button>
+    <button id="guideBtn">Add snail guide lines</button>
   </div>
   <div class="group">
     <button data-tool="color">🎨 Colour brush</button>
@@ -91,12 +95,16 @@
 </div>
 
 <div id="wrap"><canvas id="view" width="1440" height="1080"></canvas></div>
-<p class="hint"><b>How to use:</b> “Draw shape” — click points around your form, then
-  <i>Close shape</i> (or switch to Shape points and drag the dots to tweak it). “Draw line” —
-  sketch a path; on release it comes back as a grainy pastel pencil stroke. “Colour brush”
-  paints a transparent colour mask over the paper (clipped to your shape). Dice buttons
-  re-roll the paper crumple / line grain seeds. The snail preset loads our template shape
-  and lines so you can recolour and re-seed it.</p>
+<p class="hint"><b>How to use:</b> <b>Shape</b> and <b>Pen</b> are separate tools. “Draw shape” —
+  click points around your form, then <i>Close shape</i> (or switch to Shape points and drag
+  the dots); that only cuts the paper out — no outline is drawn for you. “Pen brush” is a
+  freehand brush: write or draw anything, anywhere, and it follows your hand live (width
+  reacts to speed/pressure, ends taper). “Colour brush” paints a transparent colour mask
+  clipped to your shape as one continuous stroke — going over the same spot again
+  <i>replaces</i> the colour at the chosen opacity instead of stacking it darker. Dice
+  buttons re-roll the paper crumple / pen grain seeds. “Snail shape” loads just the cut-out;
+  “Add snail guide lines” adds the template snail drawing as separate pen strokes.
+  Export PNG has a <b>transparent background</b> outside the cut-out.</p>
 <div id="status">Starting…</div>
 
 <script src="js/engine.js"></script>
@@ -110,12 +118,13 @@ const statusEl = $("status");
 function status(msg, err=false){ statusEl.textContent = msg; statusEl.className = err ? "err" : ""; }
 
 function mk(){ const c = document.createElement("canvas"); c.width = W; c.height = H; return c; }
-const maskC = mk(), paperClipC = mk(), colorC = mk(), linesC = mk(), outlineC = mk(),
-      tempC = mk(), shadowC = mk();
+const maskC = mk(), paperClipC = mk(), colorC = mk(), linesC = mk(),
+      tempC = mk(), shadowC = mk(), segC = mk();
 
 let paperImg = null, maskImg = null, shapePoints = null, draftPoints = [];
 let tool = "shape", strokes = [];
-let drawingLine = null, painting = false, lastPaint = null, dragIdx = -1;
+let drawingPen = null, painting = false, lastPaint = null, dragIdx = -1;
+let guideLoaded = false;
 let hasShadow = false;
 
 const hasMask = () => !!(shapePoints || maskImg);
@@ -219,19 +228,13 @@ function drawGuides(g){
       g.fillStyle = "#ff8a3c"; g.fill(); g.strokeStyle = "#7a3c14"; g.lineWidth = 2; g.stroke();
     });
   }
-  if (drawingLine && drawingLine.length > 1){
-    g.strokeStyle = "rgba(70,70,85,0.65)";
-    g.lineWidth = parseFloat($("lineWidth").value);
-    g.lineCap = "round"; g.lineJoin = "round";
-    g.beginPath();
-    drawingLine.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]));
-    g.stroke();
-  }
   g.restore();
 }
-function compose(g, guides){
+function compose(g, guides, transparentBg=false){
   g.clearRect(0, 0, W, H);
-  g.fillStyle = BG; g.fillRect(0, 0, W, H);
+  if (!transparentBg){
+    g.fillStyle = BG; g.fillRect(0, 0, W, H);
+  }
   if (hasMask()){
     if (hasShadow){
       g.save(); g.globalAlpha = 0.32;
@@ -241,7 +244,6 @@ function compose(g, guides){
     if (paperImg) g.drawImage(paperClipC, 0, 0);
     clippedTo(g, colorC);
   }
-  g.drawImage(outlineC, 0, 0);
   g.drawImage(linesC, 0, 0);
   if (guides) drawGuides(g);
 }
@@ -249,7 +251,81 @@ const redraw = () => compose(vctx, true);
 function redrawLines(){
   const l = linesC.getContext("2d");
   l.clearRect(0, 0, W, H);
-  strokes.forEach(img => l.drawImage(img, 0, 0, W, H));
+  strokes.forEach(s => {
+    if (s.kind === "img") l.drawImage(s.img, 0, 0, W, H);
+    else drawBrushStroke(l, s);
+  });
+}
+
+/* ------------------------------------------------------- pen brush engine -- */
+function mulberry32(a){
+  return function(){
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function pencilSegment(g, a, b, segIndex, seed){
+  // a, b are [x, y, width]; drawn live and on full redraws (taper applied later)
+  const w = Math.max(0.6, (a[2] + b[2]) / 2);
+  g.save();
+  g.lineCap = "round"; g.lineJoin = "round";
+  const passes = [
+    [2.15, "rgba(94,94,100,0.10)"],
+    [1.35, "rgba(94,94,100,0.17)"],
+    [1.00, "rgba(86,86,95,0.52)"]
+  ];
+  for (const [mult, col] of passes){
+    g.strokeStyle = col; g.lineWidth = w * mult;
+    g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+  }
+  // seeded graphite grain flecks along this segment
+  const rnd = mulberry32((seed ^ Math.imul(segIndex + 1, 2654435761)) >>> 0);
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const len = Math.hypot(dx, dy);
+  const nx = len ? -dy / len : 0, ny = len ? dx / len : 1;
+  const nSpeck = Math.min(42, Math.floor(len / 4));
+  for (let k = 0; k < nSpeck; k++){
+    const t = rnd();
+    const off = (rnd() - 0.5) * w * 1.5;
+    const x = a[0] + dx * t + nx * off, y = a[1] + dy * t + ny * off;
+    const size = 0.7 + rnd() * 2.0;
+    if (rnd() < 0.18){ g.fillStyle = "rgba(255,255,255,0.20)"; }  // pastel tooth fleck
+    else { g.fillStyle = "rgba(80,80,90," + (0.10 + rnd() * 0.30).toFixed(3) + ")"; }
+    g.fillRect(x, y, size, size * (0.5 + rnd()));
+  }
+  g.restore();
+}
+function pencilDot(g, p, seed){
+  const rnd = mulberry32((seed ^ 0x9E3779B9) >>> 0);
+  g.save();
+  for (let k = 0; k < 5; k++){
+    g.fillStyle = k < 2 ? "rgba(94,94,100,0.10)" : "rgba(86,86,95,0.40)";
+    g.beginPath();
+    g.arc(p[0] + (rnd() - 0.5) * 2, p[1] + (rnd() - 0.5) * 2,
+          Math.max(0.6, p[2] / 2) * (k < 2 ? 1.6 : 1), 0, Math.PI * 2);
+    g.fill();
+  }
+  g.restore();
+}
+function drawBrushStroke(g, s){
+  const pts = s.pts;
+  if (!pts.length) return;
+  if (pts.length === 1){ pencilDot(g, pts[0], s.seed); return; }
+  // taper both ends over the first/last stretch of the stroke
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++)
+    cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i-1][0], pts[i][1] - pts[i-1][1]));
+  const total = cum[cum.length - 1] || 1;
+  const taperLen = Math.min(80, total * 0.18);
+  const tapered = pts.map((p, i) => {
+    const dEnd = Math.min(cum[i], total - cum[i]);
+    const f = taperLen > 0 ? Math.min(1, 0.30 + 0.70 * (dEnd / taperLen)) : 1;
+    return [p[0], p[1], Math.max(0.6, p[2] * f)];
+  });
+  for (let i = 1; i < tapered.length; i++)
+    pencilSegment(g, tapered[i - 1], tapered[i], i, s.seed);
 }
 
 /* ---------------------------------------------------------- browser engine -- */
@@ -271,64 +347,71 @@ async function loadPaper(){
     status("Paper failed (" + e.message + ") — reload the page to try again.", true);
   }
 }
-async function fetchCustomOutline(){
-  if (!shapePoints || shapePoints.length < 3) return;
-  status("Rendering outline stroke…");
-  try {
-    const dense = catmullDense(shapePoints, true, 18);
-    const img = await fetchStrokeImg(dense, 17, lineSeedBase() + 999);
-    const o = outlineC.getContext("2d");
-    o.clearRect(0, 0, W, H); o.drawImage(img, 0, 0, W, H);
-    redraw(); status("Outline updated.");
-  } catch (e) { status("Outline failed: " + e.message, true); }
-}
-async function loadPreset(){
-  status("Loading snail preset shape and lines…");
+function loadSnailShape(){
   try {
     if (!window.SnailEngine) throw new Error("The browser engine did not load.");
     maskImg = window.SnailEngine.createSnailMask();
     shapePoints = null; draftPoints = [];
-    recomputeMask();
-    const paths = window.SnailEngine.getSnailPaths();
-    const o = outlineC.getContext("2d");
-    o.clearRect(0, 0, W, H);
+    recomputeMask(); redraw();
+    status("Snail shape loaded (cut-out only). Pen lines are separate — use “Add snail guide lines” in the Pen group if you want them, or draw your own.");
+  } catch (e) { status("Snail shape failed: " + e.message, true); }
+}
+async function loadSnailGuides(){
+  if (guideLoaded){ status("Guide lines are already added — Undo stroke or Clear pen strokes to remove them."); return; }
+  status("Adding snail guide lines as pen strokes…");
+  try {
+    if (!window.SnailEngine) throw new Error("The browser engine did not load.");
+    // NOTE: the silhouette "outline" path is deliberately excluded —
+    // the pen never follows your shape's edge automatically.
+    const paths = window.SnailEngine.getSnailPaths().filter(p => p.name !== "outline");
     for (let i = 0; i < paths.length; i++){
-      status("Preset line " + (i + 1) + "/" + paths.length + ": " + paths[i].name + "…");
+      status("Guide line " + (i + 1) + "/" + paths.length + ": " + paths[i].name + "…");
       const dark = paths[i].dark === undefined ? 1 : paths[i].dark;
       const img = await fetchStrokeImg(paths[i].points, paths[i].width, lineSeedBase() + i * 17, dark);
-      o.drawImage(img, 0, 0, W, H); redraw();
+      strokes.push({ kind: "img", img });
+      redrawLines(); redraw();
       await new Promise(resolve => setTimeout(resolve, 0));
     }
-    status("Snail preset loaded. Paint colour over it, draw your own lines, or roll a new paper seed.");
-  } catch (e) { status("Preset failed: " + e.message, true); }
+    guideLoaded = true;
+    status("Guide lines added as pen strokes (undoable). Draw your own on top with the Pen brush.");
+  } catch (e) { status("Guide lines failed: " + e.message, true); }
 }
-async function addUserStroke(pts){
-  status("Rendering pencil line in your browser…");
-  try {
-    const w = parseFloat($("lineWidth").value);
-    const img = await fetchStrokeImg(pts, w, lineSeedBase() + strokes.length * 17);
-    strokes.push(img); redrawLines(); redraw();
-    status("Line added. Sketch another, or undo it.");
-  } catch (e) { status("Line render failed: " + e.message, true); }
-}
-
 /* ----------------------------------------------------------------- paint -- */
 function paintSegment(a, b){
-  const c = colorC.getContext("2d");
+  // Builds ONE solid segment on a temp canvas, then stamps it onto the
+  // colour mask. For the colour brush that means: erase whatever colour
+  // is already exactly under this segment, then lay the new colour at
+  // the chosen opacity. Repainting a spot therefore *replaces* the
+  // colour at constant opacity — it never stacks up darker.
   const brush = parseFloat($("brushSize").value);
   const opacity = parseFloat($("opacity").value) / 100;
-  c.save();
-  c.lineCap = "round"; c.lineJoin = "round";
-  c.globalAlpha = opacity;
-  c.globalCompositeOperation = tool === "erase" ? "destination-out" : "source-over";
-  c.strokeStyle = $("colorPick").value;
-  c.fillStyle = $("colorPick").value;
+  const t = segC.getContext("2d");
+  t.clearRect(0, 0, W, H);
+  t.globalCompositeOperation = "source-over";
+  t.globalAlpha = 1;
+  t.lineCap = "round"; t.lineJoin = "round";
+  t.strokeStyle = $("colorPick").value;
+  t.fillStyle = $("colorPick").value;
   const dx = b[0] - a[0], dy = b[1] - a[1];
   if (dx * dx + dy * dy < 0.5){
-    c.beginPath(); c.arc(a[0], a[1], brush / 2, 0, Math.PI * 2); c.fill();
+    t.beginPath(); t.arc(a[0], a[1], brush / 2, 0, Math.PI * 2); t.fill();
   } else {
-    c.lineWidth = brush;
-    c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.stroke();
+    t.lineWidth = brush;
+    t.beginPath(); t.moveTo(a[0], a[1]); t.lineTo(b[0], b[1]); t.stroke();
+  }
+  const c = colorC.getContext("2d");
+  c.save();
+  if (tool === "erase"){
+    c.globalCompositeOperation = "destination-out";
+    c.globalAlpha = opacity;
+    c.drawImage(segC, 0, 0);
+  } else {
+    c.globalCompositeOperation = "destination-out";
+    c.globalAlpha = 1;
+    c.drawImage(segC, 0, 0);            // clear old colour under this segment
+    c.globalCompositeOperation = "source-over";
+    c.globalAlpha = opacity;           // new colour at exactly the chosen opacity
+    c.drawImage(segC, 0, 0);
   }
   c.restore();
 }
@@ -351,8 +434,13 @@ view.addEventListener("pointerdown", e => {
     if (dragIdx >= 0) redraw();
   } else if (tool === "drawshape"){
     draftPoints.push(p); redraw();
-  } else if (tool === "line"){
-    drawingLine = [p]; redraw();
+  } else if (tool === "pen"){
+    const base = parseFloat($("lineWidth").value);
+    drawingPen = { pts: [[p[0], p[1], base * 0.35]],
+                   seed: lineSeedBase() + strokes.length * 17,
+                   lastT: e.timeStamp || performance.now(), w: base * 0.35, base };
+    pencilDot(linesC.getContext("2d"), drawingPen.pts[0], drawingPen.seed);
+    redraw();
   } else if (tool === "color" || tool === "erase"){
     painting = true; lastPaint = p;
     if (hasMask()){ paintSegment(p, p); redraw(); }
@@ -362,10 +450,22 @@ view.addEventListener("pointermove", e => {
   const p = pos(e);
   if (dragIdx >= 0 && shapePoints){
     shapePoints[dragIdx] = p; recomputeMask(); redraw();
-  } else if (drawingLine){
-    const last = drawingLine[drawingLine.length - 1];
-    if (Math.hypot(p[0] - last[0], p[1] - last[1]) > 3){
-      drawingLine.push(p); redraw();
+  } else if (drawingPen){
+    const last = drawingPen.pts[drawingPen.pts.length - 1];
+    const dist = Math.hypot(p[0] - last[0], p[1] - last[1]);
+    if (dist > 2){
+      const now = e.timeStamp || performance.now();
+      const dt = Math.max(1, now - drawingPen.lastT);
+      const speed = dist / dt; // canvas px per ms: slow = thick, fast = thin
+      let target = drawingPen.base * Math.max(0.30, Math.min(1.25, 1.25 - speed * 0.30));
+      if (e.pressure > 0)
+        target = drawingPen.base * Math.max(0.25, Math.min(1.6, 0.35 + e.pressure * 1.1));
+      drawingPen.w = drawingPen.w + (target - drawingPen.w) * 0.35;
+      const pt = [p[0], p[1], drawingPen.w];
+      drawingPen.pts.push(pt);
+      pencilSegment(linesC.getContext("2d"), last, pt, drawingPen.pts.length - 1, drawingPen.seed);
+      drawingPen.lastT = now;
+      redraw();
     }
   } else if (painting && lastPaint){
     if (hasMask()){ paintSegment(lastPaint, p); redraw(); }
@@ -374,11 +474,13 @@ view.addEventListener("pointermove", e => {
 });
 function endPointer(){
   if (dragIdx >= 0){
-    dragIdx = -1; redraw(); fetchCustomOutline();
+    dragIdx = -1; redraw();
+    status("Shape updated (pen lines are separate — use the Pen brush to draw on it).");
   }
-  if (drawingLine){
-    const pts = drawingLine; drawingLine = null; redraw();
-    if (pts.length >= 2) addUserStroke(pts);
+  if (drawingPen){
+    strokes.push({ kind: "brush", pts: drawingPen.pts, seed: drawingPen.seed });
+    drawingPen = null;
+    redrawLines(); redraw(); // final pass: tapered ends + settled grain
   }
   painting = false; lastPaint = null;
 }
@@ -400,21 +502,18 @@ document.querySelectorAll("[data-tool]").forEach(b =>
 $("closeShapeBtn").addEventListener("click", () => {
   if (draftPoints.length < 3){ status("Draw at least 3 points first (Draw shape tool).", true); return; }
   shapePoints = draftPoints; draftPoints = []; maskImg = null;
-  recomputeMask(); setTool("shape"); fetchCustomOutline();
-  status("Shape cut out. Drag the dots to refine it.");
+  recomputeMask(); setTool("shape");
+  status("Shape cut out (no outline drawn — the Pen brush is separate). Drag the dots to refine it.");
 });
 $("clearShapeBtn").addEventListener("click", () => {
   shapePoints = null; draftPoints = []; maskImg = null;
-  outlineC.getContext("2d").clearRect(0, 0, W, H);
-  recomputeMask(); redraw(); status("Shape cleared — paper, colour and lines kept.");
+  recomputeMask(); redraw(); status("Shape cleared — paper, colour and pen lines kept.");
 });
-$("presetBtn").addEventListener("click", loadPreset);
+$("presetBtn").addEventListener("click", loadSnailShape);
+$("guideBtn").addEventListener("click", loadSnailGuides);
 
 $("undoLineBtn").addEventListener("click", () => { strokes.pop(); redrawLines(); redraw(); });
-$("clearLinesBtn").addEventListener("click", () => { strokes = []; redrawLines(); redraw(); });
-$("clearOutlineBtn").addEventListener("click", () => {
-  outlineC.getContext("2d").clearRect(0, 0, W, H); redraw();
-});
+$("clearLinesBtn").addEventListener("click", () => { strokes = []; guideLoaded = false; redrawLines(); redraw(); });
 
 $("clearColorBtn").addEventListener("click", () => {
   colorC.getContext("2d").clearRect(0, 0, W, H); redraw(); status("Colour mask cleared.");
@@ -432,7 +531,13 @@ $("fillColorBtn").addEventListener("click", () => {
   t.fillStyle = "rgba(" + r + "," + g + "," + b + "," + a + ")";
   t.fillRect(0, 0, W, H);
   t.globalCompositeOperation = "source-over";
-  colorC.getContext("2d").drawImage(tempC, 0, 0);
+  const cc = colorC.getContext("2d");
+  cc.save();
+  cc.globalCompositeOperation = "destination-out"; cc.globalAlpha = 1;
+  cc.drawImage(maskC, 0, 0);            // replace old colour in the shape...
+  cc.globalCompositeOperation = "source-over"; cc.globalAlpha = 1;
+  cc.drawImage(tempC, 0, 0);            // ...with the new colour at its baked opacity
+  cc.restore();
   redraw(); status("Shape filled with transparent colour at " + $("opacity").value + "%.");
 });
 
@@ -454,14 +559,14 @@ $("opacity").addEventListener("input", e => $("opVal").textContent = e.target.va
 
 $("exportBtn").addEventListener("click", () => {
   const ex = mk();
-  compose(ex.getContext("2d"), false);
+  compose(ex.getContext("2d"), false, true); // transparent background in PNG
   ex.toBlob(blob => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = "snail-cutout.png";
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    status("Exported snail-cutout.png (1440×1080).");
+    status("Exported snail-cutout.png (1440×1080, transparent background).");
   }, "image/png");
 });
 
@@ -469,7 +574,7 @@ $("exportBtn").addEventListener("click", () => {
 redraw();
 (async () => {
   await loadPaper();
-  await loadPreset();
+  loadSnailShape();   // shape only at startup — pen lines stay separate
 })();
 </script>
 </body>
